@@ -1,86 +1,30 @@
 name: Build APK & AAB
-run-name: >-
-  ${{ github.event_name == 'workflow_dispatch' && format('Build APK · {0}', github.ref_name)
-      || github.event_name == 'pull_request' && github.event.pull_request.title
-      || format('Release {0}', github.ref_name) }}
+run-name: Build dev APK (${{ github.ref_name }})
 
 on:
   workflow_dispatch:
-    inputs:
-      include_debug_apk:
-        description: "Also upload the debug APK as an artifact"
-        type: boolean
-        default: false
-  pull_request:
-    types:
-      - opened
-      - reopened
-      - synchronize
-      - labeled
-      - unlabeled
-    branches:
-      - main
-  push:
-    tags:
-      - "v*.*.*"
 
 permissions:
-  contents: write
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
 jobs:
-  validate-release-label:
-    name: Validate Release Label
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      level: ${{ steps.release.outputs.level }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - id: release
-        uses: ./.github/actions/release-label
-
   build:
-    needs: validate-release-label
-    # Pull requests from forks don't get the signing key.
-    if: >-
-      !cancelled() && (github.event_name != 'pull_request' ||
-      needs.validate-release-label.outputs.level != '' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
       - name: Add the Android Rust target
         run: rustup target add aarch64-linux-android
 
-      - name: Name the packages
+      - name: Name the package
         env:
-          REF: ${{ github.head_ref || github.ref_name }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHA: ${{ github.sha }}
         run: |
-          NAME="Local-Desktop-v$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')"
-          if [ "$GITHUB_REF_TYPE" != tag ]; then
-            NAME="$NAME-$(printf '%s' "$REF" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)-${SHA:0:7}"
-          fi
+          NAME="Local-Desktop-Dev-v$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')-${SHA:0:7}"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
-
-      - name: Setup signing keystore
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release-key.jks"
 
       - name: Download Android NDK r28
         run: |
@@ -89,62 +33,12 @@ jobs:
           rm "$RUNNER_TEMP/android-ndk-r28-linux.zip"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r28" >> "$GITHUB_ENV"
 
-      - name: Build release APK
-        run: cargo apk --release --keystore "$RUNNER_TEMP/release-key.jks" -o "target/$NAME.apk"
+      - name: Build dev APK
+        run: cargo apk --release --debuggable --package io.github.localdesktop.dev -o "target/$NAME.apk"
 
-      - name: Build debug APK
-        if: github.ref_type == 'tag' || inputs.include_debug_apk
-        run: cargo apk --release --debuggable -o "target/$NAME-Debug.apk"
-
-      - name: Upload release APK
-        if: github.ref_type != 'tag'
+      - name: Upload dev APK
         uses: actions/upload-artifact@v7
         with:
           path: target/${{ env.NAME }}.apk
           if-no-files-found: error
           archive: false
-
-      - name: Upload debug APK
-        if: github.ref_type != 'tag' && inputs.include_debug_apk
-        uses: actions/upload-artifact@v7
-        with:
-          path: target/${{ env.NAME }}-Debug.apk
-          if-no-files-found: error
-          archive: false
-
-      - name: Build AAB
-        if: github.ref_type == 'tag'
-        run: cargo apk --release --aab --keystore "$RUNNER_TEMP/release-key.jks" -o "target/$NAME.aab"
-
-      # google-play-console.yml takes it from here.
-      - name: Upload AAB for Google Play
-        if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
-        with:
-          name: aab
-          path: target/*.aab
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Build User Manual PDF
-        if: github.ref_type == 'tag'
-        run: cargo run --release --bin build_docs -- user
-
-      # The tag's message, which auto-bump-version.yml takes from the pull request. actions/checkout
-      # leaves the message out: it fetches the tag as a plain pointer to the commit.
-      - name: Get the release notes
-        if: github.ref_type == 'tag'
-        run: |
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
-
-      - name: Create GitHub Release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
-        with:
-          token: ${{ secrets.PAT }}
-          name: Local Desktop ${{ github.ref_name }}
-          body_path: ${{ runner.temp }}/release-notes.md
-          files: |
-            target/Local-Desktop-*.apk
-            manuals/*.pdf
