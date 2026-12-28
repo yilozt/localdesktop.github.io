@@ -67,6 +67,16 @@ for i in $(seq 50); do
         org.freedesktop.DBus.GetNameOwner string:com.canonical.AppMenu.Registrar && break
     sleep 0.1
 done >/dev/null 2>&1
+# Input methods such as IBus, once installed.
+for i in $(seq 50); do
+    [ -S \"$XDG_RUNTIME_DIR/bus\" ] && break
+    sleep 0.1
+done
+if [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
+    if ! pgrep -u \"$(id -u)\" -f 'ibus-ui-gtk3 --enable-wayland-im' >/dev/null 2>&1; then
+        /usr/lib/ibus/ibus-ui-gtk3 --enable-wayland-im --exec-daemon --daemon-args \"--xim --panel disable\" >/dev/null 2>&1 &
+    fi
+fi
 ";
 
 /// In bytes. Some apps print all the time.

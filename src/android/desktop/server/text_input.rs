@@ -3,7 +3,7 @@
 use egui::{vec2, Rect};
 use wayland_protocols::wp::text_input::zv3::server::{
     zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
-    zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
+    zwp_text_input_v3::{self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3},
 };
 use wayland_server::{
     backend::ClientId, protocol::wl_surface::WlSurface, Client, DataInit, Dispatch, DisplayHandle,
@@ -37,26 +37,29 @@ pub struct Field {
 }
 
 #[derive(Clone)]
-struct State {
-    enabled: bool,
+pub(super) struct State {
+    pub(super) enabled: bool,
     input_type: i32,
-    cursor: Rect,
+    pub(super) cursor: Rect,
+    pub(super) content: Option<(ContentHint, ContentPurpose)>,
+    pub(super) surrounding: Option<(String, i32, i32)>,
+    pub(super) cause: ChangeCause,
 }
 
-pub struct TextInput {
-    input: ZwpTextInputV3,
+pub(super) struct TextInput {
+    pub(super) input: ZwpTextInputV3,
     pending: State,
-    current: State,
+    pub(super) current: State,
     /// It was enabled again since the last commit.
     asks: bool,
     /// The last cursor that wasn't empty.
     told: Rect,
-    commits: u32,
+    pub(super) commits: u32,
 }
 
 #[derive(Default)]
 pub struct TextInputs {
-    all: Vec<TextInput>,
+    pub(super) all: Vec<TextInput>,
     /// How often a field was enabled.
     enabled: u64,
 }
@@ -65,6 +68,9 @@ const DISABLED: State = State {
     enabled: false,
     input_type: input_type::TEXT,
     cursor: Rect::ZERO,
+    content: None,
+    surrounding: None,
+    cause: ChangeCause::InputMethod,
 };
 
 impl Server {
@@ -76,6 +82,7 @@ impl Server {
                 text.current = DISABLED;
             }
         }
+        self.refresh_input_method();
     }
 
     pub(super) fn enter_text(&self, surface: &WlSurface) {
@@ -163,23 +170,48 @@ impl Dispatch<ZwpTextInputV3, ()> for Server {
             return;
         };
         let new = &mut text.pending;
-        match request {
+        let committed = match request {
             zwp_text_input_v3::Request::Enable => {
                 *new = DISABLED;
                 new.enabled = true;
                 text.asks = true;
+                false
             }
-            zwp_text_input_v3::Request::Disable => *new = DISABLED,
+            zwp_text_input_v3::Request::Disable => {
+                *new = DISABLED;
+                false
+            }
+            zwp_text_input_v3::Request::SetSurroundingText {
+                text,
+                cursor,
+                anchor,
+            } => {
+                new.surrounding = Some((text, cursor, anchor));
+                false
+            }
+            zwp_text_input_v3::Request::SetTextChangeCause {
+                cause: WEnum::Value(cause),
+            } => {
+                new.cause = cause;
+                false
+            }
             zwp_text_input_v3::Request::SetContentType {
                 hint: WEnum::Value(hint),
                 purpose: WEnum::Value(purpose),
-            } => new.input_type = input_type(hint, purpose),
+            } => {
+                new.input_type = input_type(hint.clone(), purpose.clone());
+                new.content = Some((hint, purpose));
+                false
+            }
             zwp_text_input_v3::Request::SetCursorRectangle {
                 x,
                 y,
                 width,
                 height,
-            } => new.cursor = rect(x, y, width, height),
+            } => {
+                new.cursor = rect(x, y, width, height);
+                false
+            }
             zwp_text_input_v3::Request::Commit => {
                 text.commits = text.commits.wrapping_add(1);
                 text.current = new.clone();
@@ -192,13 +224,21 @@ impl Dispatch<ZwpTextInputV3, ()> for Server {
                 }
                 // The windows may have to move for it.
                 server.stale_layout |= server.covered > 0.0;
+                true
             }
-            _ => {}
+            _ => false,
+        };
+        if committed {
+            server.refresh_input_method();
         }
     }
 
     fn destroyed(server: &mut Self, _: ClientId, input: &ZwpTextInputV3, _: &()) {
+        let before = server.text.all.len();
         server.text.all.retain(|it| it.input != *input);
+        if server.text.all.len() != before {
+            server.refresh_input_method();
+        }
     }
 }
 

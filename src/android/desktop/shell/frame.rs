@@ -6,8 +6,8 @@ use egui::{
     emath::{easing, TSTransform},
     epaint::RectShape,
     layers::PaintList,
-    lerp, pos2, vec2, Align2, AreaState, Color32, Context, CornerRadius, CursorIcon, Id, Painter,
-    Popup, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
+    lerp, pos2, vec2, Align2, AreaState, Color32, Context, CornerRadius, CursorIcon, Id, LayerId,
+    Order, Painter, Popup, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
 };
 use wayland_server::protocol::wl_surface::WlSurface;
 
@@ -312,6 +312,22 @@ impl Shell {
         // The popups of a client come last, over its title bar.
         for (popup, place) in server.popups_of(id) {
             paint_surface(ui.painter(), server, screen, popup, place);
+        }
+    }
+}
+
+impl Shell {
+    /// Linux input method popups, over the focused window.
+    pub(super) fn input_popups(&self, ctx: &Context, server: &Server) {
+        let popups: Vec<_> = server.input_popups().collect();
+        if popups.is_empty() {
+            return;
+        }
+        let layer = LayerId::new(Order::Foreground, Id::unique("input-popups"));
+        for (surface, rect, screen) in popups {
+            let painter = ctx.layer_painter(layer).with_clip_rect(screen.rect());
+            let place = TSTransform::from_translation(rect.min.to_vec2());
+            paint_surface(&painter, server, screen, surface, place);
         }
     }
 }

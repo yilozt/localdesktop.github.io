@@ -13,6 +13,7 @@ mod data;
 mod dmabuf;
 mod drag;
 mod idle;
+mod input_method;
 mod menus;
 mod output;
 mod pen;
@@ -78,7 +79,6 @@ use wayland_protocols::{
         xdg_output::zv1::server::zxdg_output_manager_v1::ZxdgOutputManagerV1,
     },
 };
-use wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::OrgKdeKwinServerDecorationManager;
 use wayland_server::{
     backend::ObjectId,
     protocol::{
@@ -86,6 +86,13 @@ use wayland_server::{
         wl_shm::WlShm, wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
     },
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+};
+
+use input_method::InputMethodState;
+use wayland_protocols_misc::{
+    server_decoration::server::org_kde_kwin_server_decoration_manager::OrgKdeKwinServerDecorationManager,
+    zwp_input_method_v2::server::zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+    zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
 };
 
 use super::{
@@ -118,6 +125,7 @@ pub struct Server {
     pub watched: Watched,
     pub data: Data,
     pub text: TextInputs,
+    input_method: InputMethodState,
     pub grab: Option<Grab>,
     pub(super) last_window: WindowId,
     /// The window that gets the keys.
@@ -151,6 +159,8 @@ impl Server {
         display.create_global::<Self, WlDataDeviceManager, _>(3, Inert(()));
         display.create_global::<Self, ZwpPrimarySelectionDeviceManagerV1, _>(1, Inert(()));
         display.create_global::<Self, ZwpTextInputManagerV3, _>(1, Inert(()));
+        display.create_global::<Self, ZwpInputMethodManagerV2, _>(1, Inert(()));
+        display.create_global::<Self, ZwpVirtualKeyboardManagerV1, _>(1, Inert(()));
         display.create_global::<Self, XdgWmBase, _>(6, Inert(()));
         display.create_global::<Self, WlSeat, _>(8, ());
         display.create_global::<Self, ZxdgOutputManagerV1, _>(3, Inert(()));
@@ -201,6 +211,7 @@ impl Server {
             watched: Watched::default(),
             data: Data::default(),
             text: TextInputs::default(),
+            input_method: InputMethodState::default(),
             grab: None,
             last_window: 0,
             focus: None,

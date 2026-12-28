@@ -996,6 +996,7 @@ impl Desktop {
         if let Err(error) = self.display.dispatch_clients(&mut self.server) {
             log::error!("Failed to dispatch Wayland clients: {error}");
         }
+        self.server.layout_input_popups();
         if std::mem::take(&mut self.server.data.is_new) {
             clipboard::copy(&self.android_app, self.server.data.selection.as_ref());
         }

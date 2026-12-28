@@ -586,8 +586,13 @@ if [ \"$USER\" = {name} ]; then
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
     # An input method such as for Chinese, once it is installed.
-    [ -x /usr/bin/fcitx5 ] &&
+    if [ \"$XDG_CURRENT_DESKTOP\" = LocalDesktop ] &&
+        [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
+        unset GTK_IM_MODULE QT_IM_MODULE
+        export XMODIFIERS=@im=ibus
+    elif [ -x /usr/bin/fcitx5 ]; then
         export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
+    fi
 fi
 ",
             desktops::chosen().environment,

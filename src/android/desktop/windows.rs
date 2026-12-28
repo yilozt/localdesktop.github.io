@@ -1195,6 +1195,11 @@ impl Server {
 
     /// `reach`: how far outside of a window its edge can be grabbed.
     pub fn target_at(&self, at: Pos2, reach: f32) -> Target {
+        if let Some((surface, place)) = self.input_popup_at(at) {
+            if let Some(window) = self.focus {
+                return Target::Client(window, surface, place);
+            }
+        }
         for window in self.shown_windows().rev() {
             if let Content::Client(client) = &window.content {
                 let popups = self.popups_of(window.id).rev().map(|(popup, _)| popup);

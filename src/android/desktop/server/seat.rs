@@ -20,6 +20,7 @@ use wayland_protocols::{
     },
     xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1,
 };
+use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2;
 use wayland_server::{
     backend::ObjectId,
     protocol::{
@@ -267,13 +268,17 @@ impl Server {
 
     pub fn send_key(&mut self, scancode: u32, pressed: bool) {
         let (serial, time) = (self.serial(), self.time());
-        let Some(focus) = &self.seat.keyboard_focus else {
-            return;
-        };
         let state = if pressed {
             KeyState::Pressed
         } else {
             KeyState::Released
+        };
+        if let Some(grab) = self.input_method.grab().cloned() {
+            grab.key(serial, time, scancode, state);
+            return;
+        }
+        let Some(focus) = &self.seat.keyboard_focus else {
+            return;
         };
         for keyboard in of(&self.seat.keyboards, focus) {
             keyboard.key(serial, time, scancode, state);
@@ -285,6 +290,17 @@ impl Server {
 
     pub fn send_modifiers(&mut self) {
         let serial = self.serial();
+        if let Some(grab) = self.input_method.grab().cloned() {
+            let active = &self.seat.keyboard.active;
+            grab.modifiers(
+                serial,
+                active.mods_pressed.0,
+                active.mods_latched.0,
+                active.mods_locked.0,
+                active.group.0,
+            );
+            return;
+        }
         if let Some(focus) = &self.seat.keyboard_focus {
             for keyboard in of(&self.seat.keyboards, focus) {
                 self.seat.modifiers(keyboard, serial);
@@ -294,14 +310,63 @@ impl Server {
 
     /// Tell the apps what the user changed about the keyboard.
     pub fn follow(&mut self, settings: &Settings) {
+        let grab = self.input_method.grab().cloned();
         let seat = &mut self.seat;
         if std::mem::replace(&mut seat.repeat, settings.repeat) != settings.repeat {
             seat.keyboards.iter().for_each(|it| seat.send_repeat(it));
+            if let Some(grab) = &grab {
+                seat.tell_grab_repeat(grab);
+            }
         }
         if seat.keyboard.layout != settings.layout() {
             seat.keyboard = seat.keyboard.with_layout(settings.layout(), &seat.keys);
             seat.keyboards.iter().for_each(|it| seat.send_keymap(it));
+            if let Some(grab) = &grab {
+                seat.tell_grab_keymap(grab);
+            }
             self.send_modifiers();
+        }
+    }
+
+    /// Send the keyboard state to a newly grabbed keyboard.
+    pub(super) fn tell_grab(&self, grab: &ZwpInputMethodKeyboardGrabV2, serial: u32) {
+        self.seat.tell_grab_keymap(grab);
+        self.seat.tell_grab_repeat(grab);
+        let active = &self.seat.keyboard.active;
+        grab.modifiers(
+            serial,
+            active.mods_pressed.0,
+            active.mods_latched.0,
+            active.mods_locked.0,
+            active.group.0,
+        );
+    }
+
+    /// Forward a key that an input method typed for the focused app.
+    pub(super) fn send_virtual_key(&mut self, time: u32, key: u32, state: KeyState) {
+        let serial = self.serial();
+        let Some(focus) = self.seat.keyboard_focus.clone() else {
+            return;
+        };
+        for keyboard in of(&self.seat.keyboards, &focus) {
+            keyboard.key(serial, time, key, state);
+        }
+    }
+
+    /// Forward modifier state an input method set for the focused app.
+    pub(super) fn send_virtual_modifiers(
+        &mut self,
+        mods_depressed: u32,
+        mods_latched: u32,
+        mods_locked: u32,
+        group: u32,
+    ) {
+        let serial = self.serial();
+        let Some(focus) = self.seat.keyboard_focus.clone() else {
+            return;
+        };
+        for keyboard in of(&self.seat.keyboards, &focus) {
+            keyboard.modifiers(serial, mods_depressed, mods_latched, mods_locked, group);
         }
     }
 
@@ -309,12 +374,16 @@ impl Server {
         if matches!(&self.seat.hovered, Some((it, _)) if it == surface) {
             self.leave_pen();
         }
+        let focused = self.seat.keyboard_focus.as_ref() == Some(surface);
         let seat = &mut self.seat;
         seat.hovered.take_if(|(it, _)| it == surface);
         seat.lock.take_if(|(it, _)| it == surface);
         seat.keyboard_focus.take_if(|it| it == surface);
         if matches!(&seat.cursor, Cursor::Picture(it, _) if it == surface) {
             seat.cursor = Cursor::Icon(CursorIcon::Default);
+        }
+        if focused {
+            self.refresh_input_method();
         }
     }
 
@@ -375,6 +444,17 @@ impl Seat {
             let (delay, rate) = self.repeat;
             keyboard.repeat_info(rate, delay);
         }
+    }
+
+    fn tell_grab_keymap(&self, grab: &ZwpInputMethodKeyboardGrabV2) {
+        if let Some((file, size)) = &self.keyboard.keymap {
+            grab.keymap(KeymapFormat::XkbV1, file.as_fd(), *size);
+        }
+    }
+
+    fn tell_grab_repeat(&self, grab: &ZwpInputMethodKeyboardGrabV2) {
+        let (delay, rate) = self.repeat;
+        grab.repeat_info(rate, delay);
     }
 
     fn send_keymap(&self, keyboard: &WlKeyboard) {

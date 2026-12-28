@@ -241,6 +241,7 @@ pub enum Role {
     None,
     Window(WindowId),
     Popup,
+    InputPopup,
     /// `synced` ones change together with their parent.
     Child {
         parent: WlSurface,
@@ -446,6 +447,7 @@ impl Server {
         match role {
             Role::Window(window) => self.commit_window(window),
             Role::Popup => self.commit_popup(id),
+            Role::InputPopup => self.stale_layout = true,
             Role::Child { .. } | Role::None => {}
         }
     }
@@ -733,6 +735,7 @@ impl Dispatch<WlSurface, ()> for Server {
 
     fn destroyed(server: &mut Self, _: ClientId, surface: &WlSurface, _: &()) {
         server.forget_child(surface);
+        server.forget_input_popup(surface);
         server.forget_pointer(surface);
         if let Some(state) = server.surfaces.remove(&surface.id()) {
             for buffer in state.buffer.into_iter().chain(state.shown) {

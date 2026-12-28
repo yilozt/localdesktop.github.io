@@ -500,11 +500,15 @@ impl Shell {
         self.screenshots(ctx, server);
         self.icons(ctx, server);
         self.windows(ctx, server);
+        server.layout_input_popups();
         self.splits(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);
         self.docks(ctx, server);
         self.shared.agents.menu_open = false;
         self.bars(ctx, server);
+        if !self.covers_windows() && !egui::Popup::is_any_open(ctx) {
+            self.input_popups(ctx, server);
+        }
         let shared = &mut self.shared;
         self.switcher.open &= !self.launcher.open;
         self.launcher.show(ctx, server, shared);
