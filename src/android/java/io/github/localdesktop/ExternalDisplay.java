@@ -124,6 +124,16 @@ public final class ExternalDisplay {
         });
     }
 
+    /** Where the desktop text cursor is on the phone, in thousandths of the screen. */
+    public static void setImeCursor(Activity activity, final int x, final int y) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                PhoneKeyboard.setCursor(x, y);
+            }
+        });
+    }
+
     public static void stop(Activity activity) {
         activity.runOnUiThread(new Runnable() {
             @Override

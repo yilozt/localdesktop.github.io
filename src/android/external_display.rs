@@ -99,6 +99,13 @@ pub fn set_input_type(android_app: &AndroidApp, input_type: i32) {
     });
 }
 
+/// Where the desktop's text cursor is, in thousandths of the phone's screen.
+pub fn set_ime_cursor(android_app: &AndroidApp, x: i32, y: i32) {
+    call_java(android_app, "ExternalDisplay", "setImeCursor", |_| {
+        Ok(vec![x.into(), y.into()])
+    });
+}
+
 /// Keep the desktop on the monitor while the app is in the background.
 pub fn background(android_app: &AndroidApp) {
     call_java(android_app, "ExternalDisplay", "background", |_| Ok(vec![]));

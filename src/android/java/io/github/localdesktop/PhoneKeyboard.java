@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Build;
 import android.text.Editable;
 import android.text.Selection;
+import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +13,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.CursorAnchorInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
@@ -29,6 +31,9 @@ final class PhoneKeyboard {
     private static int inputType;
     /** The connection the Android keyboard types through now. */
     private static Writer active;
+    /** Where the desktop's text cursor is on the phone, in thousandths of the desktop. */
+    private static float cursorX = 0.5f;
+    private static float cursorY = 0.35f;
 
     private PhoneKeyboard() {}
 
@@ -70,6 +75,15 @@ final class PhoneKeyboard {
         // Nothing else takes the text now, so Android would leave the keyboard connected, and it
         // comes back by itself with the next key.
         manager(input).restartInput(input);
+    }
+
+    /** Where the desktop's text cursor is, in thousandths of the screen. */
+    static void setCursor(int x, int y) {
+        cursorX = Math.max(0, Math.min(1000, x)) / 1000f;
+        cursorY = Math.max(0, Math.min(1000, y)) / 1000f;
+        if (active != null) {
+            active.cursorChanged();
+        }
     }
 
     /** Another text field takes what is typed from now on. */
@@ -207,6 +221,9 @@ final class PhoneKeyboard {
         private String preedit = "";
         private int preeditBegin = -1;
         private int preeditEnd = -1;
+        /** The input method asked to follow the cursor, for its candidate window. */
+        private boolean monitorCursor;
+        private final CursorAnchorInfo.Builder anchor = new CursorAnchorInfo.Builder();
 
         Writer(View view) {
             super(view, true);
@@ -244,6 +261,21 @@ final class PhoneKeyboard {
                 passOn();
             }
             return result;
+        }
+
+        @Override
+        public boolean requestCursorUpdates(int cursorUpdateMode) {
+            monitorCursor =
+                    (cursorUpdateMode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
+            if ((cursorUpdateMode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0) {
+                reportCursorAnchor();
+            }
+            return true;
+        }
+
+        @Override
+        public boolean requestCursorUpdates(int cursorUpdateMode, int cursorUpdateFilter) {
+            return requestCursorUpdates(cursorUpdateMode);
         }
 
         @Override
@@ -431,6 +463,9 @@ final class PhoneKeyboard {
             manager(view).updateSelection(view, Selection.getSelectionStart(content),
                     Selection.getSelectionEnd(content),
                     getComposingSpanStart(content), getComposingSpanEnd(content));
+            if (monitorCursor) {
+                reportCursorAnchor();
+            }
         }
 
         /** Forget what the app shows as preedit, if anything. */
@@ -446,6 +481,59 @@ final class PhoneKeyboard {
             preedit = nextPreedit;
             preeditBegin = begin;
             preeditEnd = stop;
+            if (monitorCursor) {
+                reportCursorAnchor();
+            }
+        }
+
+        /** The desktop text cursor moved. */
+        void cursorChanged() {
+            if (monitorCursor) {
+                reportCursorAnchor();
+            }
+        }
+
+        /** Tell the input method where its candidate window should go. */
+        private void reportCursorAnchor() {
+            Editable content = getEditable();
+            int selStart = Selection.getSelectionStart(content);
+            int selEnd = Selection.getSelectionEnd(content);
+            if (selStart < 0) selStart = 0;
+            if (selEnd < 0) selEnd = selStart;
+            if (selEnd < selStart) {
+                int swap = selStart;
+                selStart = selEnd;
+                selEnd = swap;
+            }
+            int compStart = getComposingSpanStart(content);
+            int compEnd = getComposingSpanEnd(content);
+            if (compStart > compEnd) {
+                int swap = compStart;
+                compStart = compEnd;
+                compEnd = swap;
+            }
+            DisplayMetrics metrics = view.getResources().getDisplayMetrics();
+            float x = metrics.widthPixels * 0.5f;
+            float y = metrics.heightPixels * 0.35f;
+            View root = view.getRootView();
+            int width = root.getWidth();
+            int height = root.getHeight();
+            if (width > metrics.widthPixels / 2 && height > metrics.heightPixels / 2) {
+                int[] at = new int[2];
+                root.getLocationOnScreen(at);
+                x = at[0] + width * cursorX;
+                y = at[1] + height * cursorY;
+            }
+            float line = Math.max(metrics.density * 24f, 1f);
+            anchor.reset();
+            anchor.setMatrix(null);
+            anchor.setSelectionRange(selStart, selEnd);
+            if (compStart >= 0 && compEnd > compStart) {
+                anchor.setComposingText(compStart, content.subSequence(compStart, compEnd));
+            }
+            anchor.setInsertionMarkerLocation(x, y, y + line * 0.75f, y + line,
+                    CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+            manager(view).updateCursorAnchorInfo(view, anchor.build());
         }
 
         private void moveCursor(int to) {

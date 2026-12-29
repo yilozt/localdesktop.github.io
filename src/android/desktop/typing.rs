@@ -83,10 +83,15 @@ impl Desktop {
         let field = self.field();
         let ours = self.shell.takes_keys(&self.server);
         let terminal = ours && self.shell.in_terminal();
+        let cursor = self.ime_cursor(field);
+        let old_cursor = self.ime_cursor(self.typing.field);
         let typing = &mut self.typing;
         let old = std::mem::replace(&mut typing.field, field);
         let kind = |it: Option<Field>| it.map(|it| (it.id, it.input_type));
         let moved = std::mem::take(&mut typing.clicked) || kind(old) != kind(field);
+        if old_cursor != cursor {
+            external_display::set_ime_cursor(&self.android_app, cursor.0, cursor.1);
+        }
         if moved {
             let input_type = field.map_or(input_type::TEXT, |it| it.input_type);
             external_display::set_input_type(&self.android_app, input_type);
@@ -146,6 +151,24 @@ impl Desktop {
                 self.move_by(Vec2::ZERO);
             }
         }
+    }
+
+    /// Where the text cursor is, in thousandths of the screen, for the Android IME's candidate
+    /// window.
+    fn ime_cursor(&self, field: Option<Field>) -> (i32, i32) {
+        let Some(field) = field else {
+            return (500, 350);
+        };
+        if self.trackpad || self.server.screens.len() != 1 {
+            return (500, 350);
+        }
+        let rect = self.server.screens[0].rect();
+        let at = field.area.center();
+        let scale = |value: f32| ((value * 1000.0).round() as i32).clamp(0, 1000);
+        (
+            scale((at.x - rect.min.x) / rect.width()),
+            scale((at.y - rect.min.y) / rect.height()),
+        )
     }
 
     /// Android's input method edited the field: it removed `removed` before the cursor, wrote
