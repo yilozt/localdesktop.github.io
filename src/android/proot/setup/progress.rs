@@ -8,6 +8,7 @@ use crate::android::{
         account,
         apps::APPS,
         desktops::{Desktop, DESKTOPS},
+        input_methods::INPUT_METHODS,
     },
     utils::ndk::call_java,
 };
@@ -41,6 +42,8 @@ enum Message {
         password: String,
     },
     Apps(Vec<String>),
+    #[serde(rename = "input_methods")]
+    InputMethods(Vec<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -75,6 +78,8 @@ struct Inner {
     form: Option<String>,
     /// The name and password from the form, until the user is made. They are only ever here.
     account: Option<(String, String)>,
+    /// The picked input method packages, or nothing until that is answered.
+    input_methods: Option<Vec<String>>,
     /// The picked apps, or nothing until that is answered.
     apps: Option<Vec<String>>,
     /// There is an answer that nobody has taken yet.
@@ -106,6 +111,7 @@ impl Inner {
             "desktops": DESKTOPS,
             "desktop": self.desktop.map(|it| it.id),
             "form": self.form,
+            "input_methods": self.input_methods.is_none().then_some(INPUT_METHODS),
             "apps": self.apps.is_none().then_some(APPS),
             "error": self.error,
             "finished": self.finished,
@@ -187,8 +193,8 @@ pub extern "system" fn Java_io_github_localdesktop_SetupWebView_nativeOnMessage(
 }
 
 impl Reporter {
-    /// `steps` are the titles and expected seconds of the steps this run needs. The desktop and
-    /// the apps are only asked for together with the account.
+    /// `steps` are the titles and expected seconds of the steps this run needs. The desktop, input
+    /// methods and apps are only asked for together with the account.
     pub fn create(
         android_app: AndroidApp,
         steps: &[(&'static str, f64)],
@@ -215,6 +221,7 @@ impl Reporter {
                 desktop,
                 form: needs_account.then(String::new),
                 account: None,
+                input_methods: (!needs_account).then(Vec::new),
                 apps: (!needs_account).then(Vec::new),
                 answered: false,
                 error: None,
@@ -328,6 +335,10 @@ impl Reporter {
                         inner.answered = true;
                     }
                 }
+                Ok(Message::InputMethods(ids)) if inner.input_methods.is_none() => {
+                    inner.input_methods = Some(ids);
+                    inner.answered = true;
+                }
                 Ok(Message::Apps(ids)) if inner.apps.is_none() => {
                     inner.apps = Some(ids);
                     inner.answered = true;
@@ -357,6 +368,10 @@ impl Reporter {
 
     pub fn desktop(&self) -> Option<&'static Desktop> {
         self.with(|inner| inner.desktop)
+    }
+
+    pub fn input_methods(&self) -> Option<Vec<String>> {
+        self.with(|inner| inner.input_methods.clone())
     }
 
     pub fn apps(&self) -> Option<Vec<String>> {

@@ -22,6 +22,7 @@ Get the APK from the [releases on GitHub](https://github.com/localdesktop/locald
 - **Keep the app open.** Setup takes 10 to 30 minutes. If it was closed, open it again: it continues where it stopped.
 - **Desktop:** **Local Desktop** is made for touch, and this manual describes it. You can [switch](/docs/user/choosing-a-desktop) at any time.
 - **Password:** `sudo` asks for it if your phone has [no screen lock](/docs/user/changing-settings#account).
+- **Input methods:** check the IBus or Fcitx5 engines you want, such as Rime or Pinyin. They install during setup and are ready when the desktop starts.
 - **Apps:** they install after the desktop has opened. A notification tells when each one is ready. [More](/docs/user/installing-apps) are in the settings.
 
 </Setup>

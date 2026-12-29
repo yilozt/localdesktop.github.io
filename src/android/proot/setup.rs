@@ -5,7 +5,7 @@ pub use progress::Reporter;
 
 use super::{
     account::{self, own, Account},
-    apps, desktops,
+    apps, desktops, input_methods,
     process::{arch, is_supported, run_logged, FAKE_FILES},
 };
 use crate::{
@@ -106,6 +106,7 @@ enum Step {
     Download,
     Unpack,
     Packages,
+    InputMethods,
     Start,
 }
 
@@ -115,6 +116,7 @@ impl Step {
             Step::Download => "Download Arch Linux",
             Step::Unpack => "Unpack Arch Linux",
             Step::Packages => "Install the desktop",
+            Step::InputMethods => "Install input methods",
             Step::Start => "Start the desktop",
         }
     }
@@ -125,6 +127,7 @@ impl Step {
             Step::Download => 60.0,
             Step::Unpack => 45.0,
             Step::Packages => 480.0,
+            Step::InputMethods => 45.0,
             Step::Start => 3.0,
         }
     }
@@ -361,6 +364,48 @@ pub fn replace_known_key() {
     }
 }
 
+fn install_input_methods(r: &Reporter, step: usize) -> Result<(), String> {
+    let ids = r.input_methods().unwrap_or_default();
+    let packages = input_methods::packages(&ids);
+    if packages.is_empty() {
+        r.set_weight(step, 0.0);
+        return Ok(());
+    }
+    let account = account::current().ok_or("There is no user")?;
+    const ATTEMPTS: u32 = 3;
+    let mut problem = String::new();
+    for attempt in 1..=ATTEMPTS {
+        let log = |line: &str| match line.starts_with("error:") {
+            true => r.error(line),
+            false => r.log(line),
+        };
+        let report = |pacman: &Pacman| {
+            if let Some(weight) = pacman.weight() {
+                r.set_weight(step, weight);
+            }
+            r.update(step, pacman.fraction(), pacman.detail());
+        };
+        let command = format!("upgrade {}", packages.join(" "));
+        match pacman::run(&command, false, log, report) {
+            Ok(()) => {
+                r.update(step, 0.95, "Configuring input methods");
+                return input_methods::configure(&account, &ids)
+                    .map_err(|error| format!("Couldn't enable the input method: {error}"));
+            }
+            Err(reason) if reason == OFFLINE => problem = reason,
+            Err(reason) => problem = format!("Couldn't install the input methods: {reason}"),
+        }
+        if attempt < ATTEMPTS {
+            let next = attempt + 1;
+            r.log(format!(
+                "Trying again in 5 s (attempt {next} of {ATTEMPTS})"
+            ));
+            thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Err(problem)
+}
+
 fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
     // For the name servers.
     call_java(&r.android_app(), "Bridges", "watchNetwork", |_| Ok(vec![]));
@@ -585,12 +630,23 @@ if [ \"$USER\" = {name} ]; then
     export GTK_MODULES=appmenu-gtk-module
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
-    # An input method such as for Chinese, once it is installed.
-    if [ \"$XDG_CURRENT_DESKTOP\" = LocalDesktop ] &&
-        [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
+    # An input method installed by setup, or added later.
+    im=$(cat /etc/localdesktop/input-method 2>/dev/null)
+    if [ \"$im\" = ibus ] && ! [ -x /usr/bin/ibus-daemon ]; then im=; fi
+    if [ \"$im\" = ibus ] && ! [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then im=; fi
+    if [ \"$im\" = fcitx5 ] && ! [ -x /usr/bin/fcitx5 ]; then im=; fi
+    if [ -z \"$im\" ]; then
+        if [ \"$XDG_CURRENT_DESKTOP\" = LocalDesktop ] &&
+            [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
+            im=ibus
+        elif [ -x /usr/bin/fcitx5 ]; then
+            im=fcitx5
+        fi
+    fi
+    if [ \"$im\" = ibus ] && [ \"$XDG_CURRENT_DESKTOP\" = LocalDesktop ]; then
         unset GTK_IM_MODULE QT_IM_MODULE
         export XMODIFIERS=@im=ibus
-    elif [ -x /usr/bin/fcitx5 ]; then
+    elif [ \"$im\" = fcitx5 ]; then
         export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
     fi
 fi
@@ -725,7 +781,7 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
         apply_fixes();
         return PolarBearBackend::Desktop(Desktop::new(android_app));
     }
-    steps.extend([Step::Packages, Step::Start]);
+    steps.extend([Step::Packages, Step::InputMethods, Step::Start]);
 
     let titles: Vec<_> = steps.iter().map(|s| (s.title(), s.weight())).collect();
     let log = get_application_context().data_dir.join("setup.log");
@@ -795,6 +851,7 @@ fn run_steps(r: &Reporter, steps: &[Step]) -> Result<(), String> {
                     r.wait_for_answer();
                 }
             },
+            Step::InputMethods => install_input_methods(r, i)?,
             Step::Start => {
                 r.update(i, 0.5, "Applying the Local Desktop settings");
                 apply_fixes();
@@ -814,6 +871,9 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
     let account = match account::current() {
         Some(account) => account,
         None => {
+            if r.input_methods().is_none() {
+                return Ok(false);
+            }
             let Some(picks) = r.apps() else {
                 return Ok(false);
             };

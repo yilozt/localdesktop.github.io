@@ -67,12 +67,17 @@ for i in $(seq 50); do
         org.freedesktop.DBus.GetNameOwner string:com.canonical.AppMenu.Registrar && break
     sleep 0.1
 done >/dev/null 2>&1
-# Input methods such as IBus, once installed.
+# Input methods installed by setup, or added later.
 for i in $(seq 50); do
     [ -S \"$XDG_RUNTIME_DIR/bus\" ] && break
     sleep 0.1
 done
-if [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
+im=$(cat /etc/localdesktop/input-method 2>/dev/null)
+if [ \"$im\" = fcitx5 ] || { [ -z \"$im\" ] && ! [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; }; then
+    if [ -x /usr/bin/fcitx5 ] && ! pgrep -u \"$(id -u)\" -x fcitx5 >/dev/null 2>&1; then
+        fcitx5 -d >/dev/null 2>&1 &
+    fi
+elif [ -x /usr/bin/ibus-daemon ] && [ -x /usr/lib/ibus/ibus-ui-gtk3 ]; then
     if ! pgrep -u \"$(id -u)\" -f 'ibus-ui-gtk3 --enable-wayland-im' >/dev/null 2>&1; then
         /usr/lib/ibus/ibus-ui-gtk3 --enable-wayland-im --exec-daemon --daemon-args \"--xim --panel disable\" >/dev/null 2>&1 &
     fi
