@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use egui::{CursorIcon, Event, IMEPurpose, OutputCommand, Pos2, Vec2};
+use egui::{CursorIcon, Event, IMEPurpose, ImeEvent, OutputCommand, Pos2, Vec2};
 
 use super::{
     agents::Hands,
@@ -149,11 +149,73 @@ impl Desktop {
         }
     }
 
-    /// Android's keyboard wrote `text` in place of what it `removed` before the cursor.
-    pub fn type_text(&mut self, removed: &str, text: &str) {
+    /// Android's input method edited the field: it removed `removed` before the cursor, wrote
+    /// `text`, and shows `preedit` underlined with its cursor from `cursor_begin` to `cursor_end`
+    /// bytes in it (-1 when hidden).
+    pub fn ime_edit(
+        &mut self,
+        removed: &str,
+        text: &str,
+        preedit: &str,
+        cursor_begin: i32,
+        cursor_end: i32,
+    ) {
         self.used();
         self.user_came(true);
-        write(self, removed, text);
+        if self.shell.takes_keys(&self.server) {
+            self.ime_edit_ours(removed, text, preedit, cursor_begin, cursor_end);
+        } else if !self
+            .server
+            .edit_text(removed, text, preedit, cursor_begin, cursor_end)
+        {
+            // The app has no text-input: it hears keys, and shows no preedit.
+            self.server.type_text_fallback(removed, text);
+        }
+    }
+
+    /// Our own apps take egui's text and IME events; the Terminal converts text to its bytes.
+    fn ime_edit_ours(
+        &mut self,
+        removed: &str,
+        text: &str,
+        preedit: &str,
+        cursor_begin: i32,
+        cursor_end: i32,
+    ) {
+        let removed = removed.chars().count();
+        if removed > 0 || !text.is_empty() {
+            self.shell.events.push(Event::Ime(ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }));
+        }
+        for _ in 0..removed {
+            self.key(BACKSPACE, true);
+            self.key(BACKSPACE, false);
+        }
+        if !text.is_empty() {
+            self.shell.events.push(Event::Text(text.to_string()));
+        }
+        if preedit.is_empty() {
+            if removed == 0 && text.is_empty() {
+                self.shell.events.push(Event::Ime(ImeEvent::Preedit {
+                    text: String::new(),
+                    active_range_chars: None,
+                }));
+            }
+        } else {
+            let range = if cursor_begin < 0 || cursor_end < 0 {
+                None
+            } else {
+                let start = char_index(preedit, cursor_begin);
+                let end = char_index(preedit, cursor_end).max(start);
+                Some(start..end)
+            };
+            self.shell.events.push(Event::Ime(ImeEvent::Preedit {
+                text: preedit.to_string(),
+                active_range_chars: range,
+            }));
+        }
     }
 
     /// See `AppUserEvent::Copied`.
@@ -231,21 +293,44 @@ pub(super) fn write(hands: &mut impl Hands, removed: &str, text: &str) -> String
     // Keys work everywhere, but not all characters have one. Not some of them each way: apps
     // don't keep the order between the two.
     let by_keys = keys.iter().all(|(_, keys)| keys.is_some());
-    let mut missing = String::new();
-    if !by_keys && hands.ours().is_none() && hands.server().write_text(removed, text) {
-        return missing;
+    if !by_keys && hands.ours().is_some() {
+        for _ in removed.chars() {
+            hands.press_keys(&[BACKSPACE]);
+        }
+        for (char, keys) in keys {
+            if let Some(keys) = keys {
+                hands.press_keys(&keys);
+            } else if let Some(events) = hands.ours() {
+                events.push(Event::Text(char.into()));
+            }
+        }
+        return String::new();
+    }
+    if !by_keys {
+        if hands.server().write_text(removed, text) {
+            return String::new();
+        }
+        // No text-input: keys, with a temporary keymap for characters the layout lacks.
+        return hands.server().type_text_fallback(removed, text);
     }
     for _ in removed.chars() {
         hands.press_keys(&[BACKSPACE]);
     }
-    for (char, keys) in keys {
-        match (keys, hands.ours()) {
-            (Some(keys), _) => hands.press_keys(&keys),
-            (None, Some(events)) => events.push(Event::Text(char.into())),
-            (None, None) => missing.push(char),
+    for (_, keys) in keys {
+        if let Some(keys) = keys {
+            hands.press_keys(&keys);
         }
     }
-    missing
+    String::new()
+}
+
+/// The character index in `text` at its byte offset `bytes`.
+fn char_index(text: &str, bytes: i32) -> usize {
+    let mut at = (bytes.max(0) as usize).min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    text[..at].chars().count()
 }
 
 /// Read the text without waiting for the app that has it.

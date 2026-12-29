@@ -93,6 +93,8 @@ Choose a folder in **Settings** > **General** > **Desktop folder**, or **Show on
 
 - **It doesn't open:** tap the symbols next to the clock, then **Keyboard**.
 - **`Ctrl+C` in the Terminal:** tap **Ctrl**, then `c`.
+- **Chinese, Japanese, Korean:** the keyboard's own input method writes into Linux text fields directly, with its composition underlined and its candidates on the keyboard. No input method has to be installed in Linux.
+- **In terminals and older apps:** characters the layout has no key for still work, through a temporary keymap.
 
 With a real keyboard, there are [shortcuts](/docs/user/using-a-physical-keyboard).
 

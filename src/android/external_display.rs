@@ -224,17 +224,24 @@ pub extern "system" fn Java_io_github_localdesktop_PhoneKeyboard_nativeOnInset(
     send_event(AppUserEvent::KeyboardInset { covered, end });
 }
 
-/// The Android keyboard typed `text` in place of what was `removed` before the cursor.
+/// The Android input method edited the text field: see `AppUserEvent::ImeEdit`.
 #[no_mangle]
-pub extern "system" fn Java_io_github_localdesktop_PhoneKeyboard_nativeOnText(
+pub extern "system" fn Java_io_github_localdesktop_PhoneKeyboard_nativeOnEdit(
     mut env: JNIEnv,
     _class: JClass,
     removed: JString,
     text: JString,
+    preedit: JString,
+    cursor_begin: jint,
+    cursor_end: jint,
 ) {
     let mut string = |it: &JString| env.get_string(it).map(String::from).unwrap_or_default();
-    send_event(AppUserEvent::Typed {
-        removed: string(&removed),
-        text: string(&text),
+    let (removed, text, preedit) = (string(&removed), string(&text), string(&preedit));
+    send_event(AppUserEvent::ImeEdit {
+        removed,
+        text,
+        preedit,
+        cursor_begin,
+        cursor_end,
     });
 }

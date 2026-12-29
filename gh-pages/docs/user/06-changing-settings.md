@@ -39,7 +39,7 @@ Linux apps speak Android's language. Some need a package, such as `firefox-i18n-
 
 ![Linux apps in English](/img/session-english.webp#boxed)
 
-**Chinese:** choose IBus or Fcitx5 under **Input methods** during setup. On an existing installation, install packages such as `ibus-rime` or `fcitx5-chinese-addons`, `fcitx5-gtk` and `fcitx5-qt`, then restart the desktop. Android's keyboard then only opens with **Keyboard**.
+**Chinese, Japanese, Korean:** Android's keyboard writes them with its own input method, directly in Linux apps; no input method has to be installed in Linux. For a physical keyboard, choose IBus or Fcitx5 under **Input methods** during setup. On an existing installation, install packages such as `ibus-rime` or `fcitx5-chinese-addons`, `fcitx5-gtk` and `fcitx5-qt`, then restart the desktop.
 
 ## Account
 

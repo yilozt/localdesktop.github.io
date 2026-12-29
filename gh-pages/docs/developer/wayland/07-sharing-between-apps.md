@@ -120,7 +120,7 @@ In the other direction, three events bring text:
 - **`commit_string`**: final text to insert.
 - **`done`**: the events until here belong together. Apply them now.
 
-The input method itself is a separate program, which talks to the compositor through its own extension, or is a part of the compositor. In an app without `text-input`, it can only pretend that somebody presses keys.
+The input method itself is a separate program, which talks to the compositor through its own extension, or is a part of the compositor. In an app without `text-input`, it can only pretend that somebody presses keys; Local Desktop maps spare keycodes to Unicode keysyms in a temporary keymap for characters the layout doesn't have.
 
 ## Coming to the front
 

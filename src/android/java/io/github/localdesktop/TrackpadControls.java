@@ -309,6 +309,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             keyboard.requestFocus();
         } else {
             keyboardPending = false;
+            PhoneKeyboard.clearComposition();
             imm.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
             PhoneKeyboard.nativeOnInset(0, 0);
             keyboard.setFocusableInTouchMode(false);

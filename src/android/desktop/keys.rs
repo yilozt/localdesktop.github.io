@@ -50,6 +50,10 @@ pub struct Keyboard {
     compose: Option<(ComposeTable, compose::State)>,
     /// The layout in the format Wayland clients read, and its size.
     pub keymap: Option<(File, u32)>,
+    /// The layout as text, to add keys for Unicode characters to.
+    keymap_text: String,
+    /// Keycodes of the layout that no key uses, which a temporary keymap can give a character.
+    spare: Vec<u32>,
 }
 
 impl Keyboard {
@@ -66,17 +70,13 @@ impl Keyboard {
             variant,
         };
         let keymap = context.keymap_from_names(WriteToLog, None, None, Some(&[group]), None);
+        let keymap_text = keymap.format().to_string();
+        let spare = spare_keycodes(&keymap_text);
         let mut compose = context.compose_table_builder();
         compose.file(share.join("X11/locale/en_US.UTF-8/Compose"));
         let compose = compose.build(WriteToLog);
         let builder = keymap.to_builder();
         let machine = builder.build_state_machine();
-        let file = || -> std::io::Result<(File, u32)> {
-            let text = format!("{}\0", keymap.format());
-            let mut file = File::from(memfd_create("keymap", MemfdFlags::CLOEXEC)?);
-            file.write_all(text.as_bytes())?;
-            Ok((file, text.len() as u32))
-        };
         Self {
             layout: layout.into(),
             state: machine.create_state(),
@@ -87,10 +87,52 @@ impl Keyboard {
                 let state = table.create_state();
                 (table, state)
             }),
-            keymap: file()
+            keymap: keymap_file(&keymap_text)
                 .inspect_err(|error| log::error!("Failed to share the keymap: {error}"))
                 .ok(),
+            keymap_text,
+            spare,
         }
+    }
+
+    /// How many characters a temporary keymap can type at once.
+    pub fn spare_keycodes(&self) -> usize {
+        self.spare.len()
+    }
+
+    /// A keymap with `chars` on spare keycodes, for apps without `text-input`. Returns it with the
+    /// key events to press for each character.
+    pub fn keymap_with_unicode(&self, chars: &[char]) -> Option<(File, u32, Vec<u32>)> {
+        let count = chars.len().min(self.spare.len());
+        if count == 0 {
+            return None;
+        }
+        let keycodes = section(&self.keymap_text, "xkb_keycodes")?;
+        let symbols = section(&self.keymap_text, "xkb_symbols")?;
+        let mut add_keycodes = String::new();
+        let mut add_symbols = String::new();
+        let mut scancodes = Vec::with_capacity(count);
+        for (index, &ch) in chars.iter().take(count).enumerate() {
+            let name = format!("LD{index:02}");
+            let code = self.spare[index];
+            add_keycodes += &format!("        <{name}> = {code};\n");
+            add_symbols += &format!(
+                "        key <{name}> {{\n            type[Group1] = \"ONE_LEVEL\",\n            symbols[Group1] = [ U{:X} ]\n        }};\n",
+                ch as u32
+            );
+            scancodes.push(code.checked_sub(8)?);
+        }
+        let mut text = self.keymap_text.clone();
+        // Insert the later section first, so the earlier position stays valid.
+        if symbols.1 > keycodes.1 {
+            insert_before_close(&mut text, symbols, &add_symbols);
+            insert_before_close(&mut text, keycodes, &add_keycodes);
+        } else {
+            insert_before_close(&mut text, keycodes, &add_keycodes);
+            insert_before_close(&mut text, symbols, &add_symbols);
+        }
+        let (file, size) = keymap_file(&text).ok()?;
+        Some((file, size, scancodes))
     }
 
     /// Another layout, with the same locks on and the same keys down.
@@ -286,6 +328,62 @@ fn press(
         changed |= active.apply_event(event);
     }
     changed
+}
+
+fn keymap_file(text: &str) -> std::io::Result<(File, u32)> {
+    let text = format!("{text}\0");
+    let mut file = File::from(memfd_create("keymap", MemfdFlags::CLOEXEC)?);
+    file.write_all(text.as_bytes())?;
+    Ok((file, text.len() as u32))
+}
+
+/// The braces of a section of an XKB keymap: the open and close braces of `name`.
+fn section(text: &str, name: &str) -> Option<(usize, usize)> {
+    let start = text.find(name)?;
+    let open = text[start..].find('{')? + start;
+    let mut depth = 0u32;
+    for (offset, ch) in text[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some((open, open + offset));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Insert `addition` right before the closing brace of a section.
+fn insert_before_close(text: &mut String, section: (usize, usize), addition: &str) {
+    text.insert_str(section.1, addition);
+}
+
+/// Keycodes at most 255 that the layout does not name, so X11 clients can receive them too.
+fn spare_keycodes(text: &str) -> Vec<u32> {
+    let Some((open, close)) = section(text, "xkb_keycodes") else {
+        return Vec::new();
+    };
+    let mut used = [false; 256];
+    for line in text[open..close].lines() {
+        let line = line.trim();
+        if !line.starts_with('<') {
+            continue;
+        }
+        let Some(equal) = line.find('=') else {
+            continue;
+        };
+        let value = line[equal + 1..].trim().trim_end_matches(';');
+        if let Ok(code) = value.parse::<usize>() {
+            if code < used.len() {
+                used[code] = true;
+            }
+        }
+    }
+    (9u32..=255).filter(|code| !used[*code as usize]).collect()
 }
 
 /// The Linux input event code (`linux/input-event-codes.h`) of an Android key. A real keyboard

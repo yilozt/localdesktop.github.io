@@ -94,10 +94,15 @@ pub enum AppUserEvent {
         covered: i32,
         end: i32,
     },
-    /// The Android keyboard wrote this, in place of what it removed before the cursor.
-    Typed {
+    /// The Android input method edited the text field: it removed `removed` before the cursor,
+    /// wrote `text`, and shows `preedit` underlined with its cursor from `cursor_begin` to
+    /// `cursor_end` bytes in it (-1 when hidden).
+    ImeEdit {
         removed: String,
         text: String,
+        preedit: String,
+        cursor_begin: i32,
+        cursor_end: i32,
     },
     /// Something was copied in Android: its types, unless nothing is there anymore, and whether it
     /// is a password.

@@ -113,18 +113,40 @@ impl Server {
         })
     }
 
-    /// Write in the field, in place of what is `removed` before its cursor. Returns whether there
-    /// is one.
-    pub fn write_text(&self, removed: &str, text: &str) -> bool {
+    /// Edit the field that has the keys: remove `removed` before the cursor, write `text`, and
+    /// show `preedit` underlined with its cursor from `cursor_begin` to `cursor_end` bytes in it
+    /// (-1 hides it). Returns whether the app supports text input.
+    pub fn edit_text(
+        &self,
+        removed: &str,
+        text: &str,
+        preedit: &str,
+        cursor_begin: i32,
+        cursor_end: i32,
+    ) -> bool {
         let Some(TextInput { input, commits, .. }) = self.text_input() else {
             return false;
         };
         if !removed.is_empty() {
             input.delete_surrounding_text(removed.len() as u32, 0);
         }
-        input.commit_string(Some(text.into()));
+        if !text.is_empty() {
+            input.commit_string(Some(text.into()));
+        }
+        let (begin, end) = if preedit.is_empty() {
+            (0, 0)
+        } else {
+            preedit_cursor(preedit, cursor_begin, cursor_end)
+        };
+        input.preedit_string(Some(preedit.into()), begin, end);
         input.done(*commits);
         true
+    }
+
+    /// Write in the field, in place of what is `removed` before its cursor. Returns whether there
+    /// is one.
+    pub fn write_text(&self, removed: &str, text: &str) -> bool {
+        self.edit_text(removed, text, "", 0, 0)
     }
 }
 
@@ -239,6 +261,25 @@ impl Dispatch<ZwpTextInputV3, ()> for Server {
         if server.text.all.len() != before {
             server.refresh_input_method();
         }
+    }
+}
+
+fn preedit_cursor(text: &str, begin: i32, end: i32) -> (i32, i32) {
+    if begin < 0 || end < 0 {
+        return (-1, -1);
+    }
+    let clamp = |offset: i32| {
+        let mut at = (offset as usize).min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at as i32
+    };
+    let (begin, end) = (clamp(begin), clamp(end));
+    if begin <= end {
+        (begin, end)
+    } else {
+        (end, begin)
     }
 }
 

@@ -74,7 +74,13 @@ impl PolarBearApp {
             AppUserEvent::KeyboardInset { covered, end } => {
                 desktop.set_keyboard_inset(covered, end)
             }
-            AppUserEvent::Typed { removed, text } => desktop.type_text(&removed, &text),
+            AppUserEvent::ImeEdit {
+                removed,
+                text,
+                preedit,
+                cursor_begin,
+                cursor_end,
+            } => desktop.ime_edit(&removed, &text, &preedit, cursor_begin, cursor_end),
             AppUserEvent::Copied(types, secret) => desktop.copied(types, secret),
             AppUserEvent::Known(selection, content) => desktop.known(&selection, content),
             AppUserEvent::Dragged(drag) => desktop.android_drag(drag),

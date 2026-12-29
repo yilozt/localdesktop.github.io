@@ -1,6 +1,6 @@
 //! Key and pointer events of Linux apps.
 
-use std::os::fd::AsFd;
+use std::{fs::File, os::fd::AsFd};
 
 use egui::{emath::TSTransform, vec2, CursorIcon, Pos2, Vec2};
 use wayland_protocols::{
@@ -35,7 +35,7 @@ use wayland_server::{
 
 use super::{Inert, Server};
 use crate::android::desktop::{
-    keys::{Keyboard, SUPER},
+    keys::{Keyboard, BACKSPACE, SUPER},
     settings::Settings,
     windows::Content,
 };
@@ -81,6 +81,8 @@ pub struct Seat {
     /// Those of them that belong to a shortcut. Apps don't hear of them.
     pub held_back: Vec<u32>,
     pub(super) keyboard_focus: Option<WlSurface>,
+    /// The last temporary keymap sent to type Unicode characters without keys.
+    unicode_keymap: Option<(File, u32)>,
 }
 
 /// Those of the client the surface belongs to.
@@ -111,6 +113,7 @@ impl Seat {
             keys: Vec::new(),
             held_back: Vec::new(),
             keyboard_focus: None,
+            unicode_keymap: None,
         }
     }
 
@@ -340,6 +343,126 @@ impl Server {
             active.mods_locked.0,
             active.group.0,
         );
+    }
+
+    /// Send a key to the focused app, as if the input method typed it. No shortcuts, and no input
+    /// method hears of it.
+    fn send_focus_key(&mut self, scancode: u32, pressed: bool) {
+        let time = self.time();
+        let serial = self.serial();
+        let state = if pressed {
+            KeyState::Pressed
+        } else {
+            KeyState::Released
+        };
+        let Some(focus) = self.seat.keyboard_focus.clone() else {
+            return;
+        };
+        for keyboard in of(&self.seat.keyboards, &focus) {
+            keyboard.key(serial, time, scancode, state);
+        }
+    }
+
+    fn restore_focus_keymap(&mut self) {
+        let Some(focus) = self.seat.keyboard_focus.clone() else {
+            return;
+        };
+        for keyboard in of(&self.seat.keyboards, &focus) {
+            self.seat.send_keymap(&keyboard);
+        }
+    }
+
+    fn send_focus_modifiers(&mut self) {
+        let serial = self.serial();
+        let Some(focus) = self.seat.keyboard_focus.clone() else {
+            return;
+        };
+        let active = &self.seat.keyboard.active;
+        for keyboard in of(&self.seat.keyboards, &focus) {
+            keyboard.modifiers(
+                serial,
+                active.mods_pressed.0,
+                active.mods_latched.0,
+                active.mods_locked.0,
+                active.group.0,
+            );
+        }
+    }
+
+    /// Press a key in the focused app, with the modifier state that goes with it.
+    fn press_focus_key(&mut self, scancode: u32, pressed: bool) {
+        let modified = self.seat.keyboard.press(scancode, pressed);
+        self.send_focus_key(scancode, pressed);
+        if modified {
+            self.send_focus_modifiers();
+        }
+    }
+
+    /// Delete `removed` before the cursor and type `text` in the focused app with keys, including
+    /// characters the layout has no key for. Returns the characters that nothing types.
+    pub fn type_text_fallback(&mut self, removed: &str, text: &str) -> String {
+        for _ in removed.chars() {
+            self.press_focus_key(BACKSPACE, true);
+            self.press_focus_key(BACKSPACE, false);
+        }
+        let keys: Vec<_> = text
+            .chars()
+            .map(|ch| (ch, self.seat.keyboard.keys_for(ch)))
+            .collect();
+        let mut missing = String::new();
+        let mut index = 0;
+        while index < keys.len() {
+            if let Some(keys) = &keys[index].1 {
+                for &key in keys {
+                    self.press_focus_key(key, true);
+                }
+                for &key in keys.iter().rev() {
+                    self.press_focus_key(key, false);
+                }
+                index += 1;
+                continue;
+            }
+            let start = index;
+            while index < keys.len() && keys[index].1.is_none() {
+                index += 1;
+            }
+            let run: Vec<char> = keys[start..index].iter().map(|it| it.0).collect();
+            let most = self.seat.keyboard.spare_keycodes();
+            if most == 0 {
+                missing.extend(run.iter().copied());
+                continue;
+            }
+            for chunk in run.chunks(most) {
+                let Some((file, size, scancodes)) = self.seat.keyboard.keymap_with_unicode(chunk)
+                else {
+                    missing.extend(chunk.iter().copied());
+                    continue;
+                };
+                let Some(focus) = self.seat.keyboard_focus.clone() else {
+                    missing.extend(chunk.iter().copied());
+                    continue;
+                };
+                let mut sent = false;
+                for keyboard in of(&self.seat.keyboards, &focus) {
+                    keyboard.keymap(KeymapFormat::XkbV1, file.as_fd(), size);
+                    sent = true;
+                }
+                if !sent {
+                    missing.extend(chunk.iter().copied());
+                    continue;
+                }
+                // Keep the file alive while the events go to the app.
+                let _previous = self.seat.unicode_keymap.replace((file, size));
+                self.send_focus_modifiers();
+                for scancode in scancodes {
+                    self.send_focus_key(scancode, true);
+                    self.send_focus_key(scancode, false);
+                }
+                self.restore_focus_keymap();
+                self.send_focus_modifiers();
+            }
+        }
+        missing
     }
 
     /// Forward a key that an input method typed for the focused app.

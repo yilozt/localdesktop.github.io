@@ -45,7 +45,7 @@ Every device ends in `move_pointer`, `button`, `scroll` or `key` of `Desktop`. O
 ## Android's keyboard
 
 - **It opens** after a tap, for a text field that is new or was tapped (`poll_keyboard` in `typing.rs`). Many apps report fields that nobody touched.
-- **It types text.** `type_text` presses keys if the layout has them all, else it sends [text input](/docs/developer/wayland/sharing-between-apps#typing-without-keys). Never both, because apps mix up the order.
+- **It types text.** `ime_edit` sends [text input](/docs/developer/wayland/sharing-between-apps#typing-without-keys) apps their composition as `preedit_string` and then committed text; our own apps get egui IME events. Apps without `text-input` hear keys, with a temporary keymap for characters the layout lacks. `PhoneKeyboard.Writer` keeps the composing span apart from committed text and sends only what changed.
 - **It never resizes an app.** That takes apps longer than the keyboard needs to slide in. `Shell::pan` moves the windows up instead, as far as the text cursor needs.
 - **To check it,** record with [`screen_record`](/docs/developer/running-and-debugging#device-tools) and go through the frames. A black band or text that jumps is a bug.
 
