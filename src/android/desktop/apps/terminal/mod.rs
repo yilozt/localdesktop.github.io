@@ -343,7 +343,11 @@ impl Terminal {
             let tab = &mut self.tabs[self.active];
             let view = tab.active();
             match event {
+                Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    view.preedit = text;
+                }
                 Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    view.preedit.clear();
                     let held = std::mem::take(&mut self.sticky);
                     match text.chars().next() {
                         Some(first) if held.any() => view.send(&keys::character(first, held)),

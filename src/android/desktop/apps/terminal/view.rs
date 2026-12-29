@@ -74,6 +74,8 @@ pub struct View {
     click: (f64, Point, usize),
     focused: bool,
     bell: Option<f64>,
+    /// The Android input method's composition, shown at the cursor until committed.
+    pub preedit: String,
 }
 
 /// What the pointer asks the window for.
@@ -116,6 +118,7 @@ impl View {
             click: (0.0, Point::default(), 0),
             focused: false,
             bell: None,
+            preedit: String::new(),
         })
     }
 
@@ -201,6 +204,9 @@ impl View {
     pub fn ui(&mut self, ui: &Ui, cells: Cells, focused: bool, free: bool) -> Option<Wish> {
         let rect = self.rect;
         self.cells = cells;
+        if !focused {
+            self.preedit.clear();
+        }
         let now = ui.input(|it| it.time);
         self.resize(ui);
 
@@ -660,6 +666,13 @@ impl View {
         let below =
             painter.with_clip_rect(self.rect.with_min_y(rect.top()).intersect(ui.clip_rect()));
         self.cells.paint(&below, rect, &term, &marks);
+        if marks.focused && !self.preedit.is_empty() {
+            let point = term.grid().cursor.point;
+            let row = point.line.0 + term.grid().display_offset() as i32;
+            let at = corner.to_pos2() + vec2(point.column.0 as f32, row as f32) * self.cells.size;
+            let width = (self.rect.width() - 2.0 * MARGIN.x).max(self.cells.size.x);
+            self.cells.paint_preedit(&below, at, width, &self.preedit);
+        }
 
         let history = term.history_size() as f32;
         let offset = term.grid().display_offset() as f32 + self.shift / self.cells.size.y;

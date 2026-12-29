@@ -18,11 +18,6 @@ pub mod input_type {
     pub const URL: i32 = 0x11;
     pub const EMAIL: i32 = 0x21;
     pub const PASSWORD: i32 = 0x81;
-    /// Without suggestions, but still an ordinary text field so IMEs can compose CJK text.
-    ///
-    /// `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD` (`0x90`) makes Gboard and other IMEs treat the
-    /// field as a password and switch to Latin-only input with no composition.
-    pub const PLAIN: i32 = 0x80001;
     pub const NUMBER: i32 = 0x3002;
     pub const PIN: i32 = 0x12;
     pub const PHONE: i32 = 0x3;
@@ -294,7 +289,9 @@ fn input_type(hint: ContentHint, purpose: ContentPurpose) -> i32 {
         ContentPurpose::Phone => input_type::PHONE,
         ContentPurpose::Url => input_type::URL,
         ContentPurpose::Email => input_type::EMAIL,
-        ContentPurpose::Terminal => input_type::PLAIN,
+        // Ordinary text: `TYPE_TEXT_FLAG_NO_SUGGESTIONS` hides CJK candidates on some IMEs, and
+        // a password variation switches them to Latin-only input.
+        ContentPurpose::Terminal => input_type::TEXT,
         _ if hint.intersects(ContentHint::HiddenText | ContentHint::SensitiveData) => {
             input_type::PASSWORD
         }

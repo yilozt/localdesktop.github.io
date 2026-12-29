@@ -13,7 +13,7 @@ use alacritty_terminal::{
 };
 use egui::{
     text::{LayoutJob, TextFormat},
-    vec2, Color32, Context, FontId, Mesh, Painter, Pos2, Rect, Shape, Vec2,
+    vec2, Color32, Context, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2,
 };
 
 use super::{boxes::Canvas, colors, pty::Listener};
@@ -59,6 +59,28 @@ impl Cells {
             font: FontId::monospace(size),
             bold: theme::bold_mono_font(size),
         }
+    }
+
+    /// Draw the input method's composition at `at`, underlined, over what is there.
+    pub fn paint_preedit(&self, painter: &Painter, at: Pos2, width: f32, text: &str) {
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = width;
+        job.append(
+            text,
+            0.0,
+            TextFormat {
+                font_id: self.font.clone(),
+                color: theme::LIGHT,
+                background: theme::NIGHT,
+                line_height: Some(self.size.y),
+                underline: Stroke::new(1.0, theme::LIGHT),
+                ..Default::default()
+            },
+        );
+        let galley = painter.layout_job(job);
+        let rect = Rect::from_min_size(at, galley.size());
+        painter.rect_filled(rect, 0.0, theme::NIGHT);
+        painter.galley(at, galley, theme::LIGHT);
     }
 
     /// In pixels.

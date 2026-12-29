@@ -56,9 +56,8 @@ impl Desktop {
         Some(Field {
             id: focused.value(),
             input_type: match ime.purpose {
-                IMEPurpose::Normal => input_type::TEXT,
+                IMEPurpose::Normal | IMEPurpose::Terminal => input_type::TEXT,
                 IMEPurpose::Password => input_type::PASSWORD,
-                IMEPurpose::Terminal => input_type::PLAIN,
             },
             // `read_response` would take away the focus after a click elsewhere.
             area: self
@@ -89,7 +88,7 @@ impl Desktop {
         let kind = |it: Option<Field>| it.map(|it| (it.id, it.input_type));
         let moved = std::mem::take(&mut typing.clicked) || kind(old) != kind(field);
         if moved {
-            let input_type = field.map_or(input_type::PLAIN, |it| it.input_type);
+            let input_type = field.map_or(input_type::TEXT, |it| it.input_type);
             external_display::set_input_type(&self.android_app, input_type);
         }
         typing
