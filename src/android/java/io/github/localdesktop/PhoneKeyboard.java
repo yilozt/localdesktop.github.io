@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.Selection;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
@@ -15,6 +16,8 @@ import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CursorAnchorInfo;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +31,7 @@ final class PhoneKeyboard {
     /** What last took the text of the Android keyboard: `input`, or a button of the trackpad. */
     private static View typing;
     /** What the text field on the desktop is for: see {@link android.text.InputType}. */
-    private static int inputType;
+    private static int inputType = InputType.TYPE_CLASS_TEXT;
     /** The connection the Android keyboard types through now. */
     private static Writer active;
     /** Where the desktop's text cursor is on the phone, in thousandths of the desktop. */
@@ -221,8 +224,8 @@ final class PhoneKeyboard {
         private String preedit = "";
         private int preeditBegin = -1;
         private int preeditEnd = -1;
-        /** The input method asked to follow the cursor, for its candidate window. */
-        private boolean monitorCursor;
+        /** The input method asked to watch the editor text; its token is not 0. */
+        private ExtractedTextRequest extractRequest;
         private final CursorAnchorInfo.Builder anchor = new CursorAnchorInfo.Builder();
 
         Writer(View view) {
@@ -265,17 +268,45 @@ final class PhoneKeyboard {
 
         @Override
         public boolean requestCursorUpdates(int cursorUpdateMode) {
-            monitorCursor =
-                    (cursorUpdateMode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
-            if ((cursorUpdateMode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0) {
-                reportCursorAnchor();
-            }
+            // Some IMEs ask for updates without IMMEDIATE and wait for the first report before
+            // showing their candidate window, so always send the current anchor right away.
+            reportCursorAnchor();
             return true;
         }
 
         @Override
         public boolean requestCursorUpdates(int cursorUpdateMode, int cursorUpdateFilter) {
             return requestCursorUpdates(cursorUpdateMode);
+        }
+
+        /**
+         * Hand the input method the editor's text and selection. BaseInputConnection always
+         * returns null here; IMEs that mirror the editor through ExtractedText then have no
+         * document to work with and may not show their candidate UI.
+         */
+        @Override
+        public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
+            if (request != null
+                    && (flags & InputConnection.GET_EXTRACTED_TEXT_MONITOR) != 0) {
+                extractRequest = request;
+            }
+            return currentExtractedText(request);
+        }
+
+        private ExtractedText currentExtractedText(ExtractedTextRequest request) {
+            Editable content = getEditable();
+            ExtractedText extracted = new ExtractedText();
+            extracted.text = request != null
+                            && (request.flags & InputConnection.GET_TEXT_WITH_STYLES) != 0
+                    ? content
+                    : content.toString();
+            extracted.startOffset = 0;
+            extracted.partialStartOffset = -1;
+            extracted.partialEndOffset = -1;
+            extracted.selectionStart = Math.max(0, Selection.getSelectionStart(content));
+            extracted.selectionEnd = Math.max(0, Selection.getSelectionEnd(content));
+            extracted.flags = 0;
+            return extracted;
         }
 
         @Override
@@ -463,9 +494,11 @@ final class PhoneKeyboard {
             manager(view).updateSelection(view, Selection.getSelectionStart(content),
                     Selection.getSelectionEnd(content),
                     getComposingSpanStart(content), getComposingSpanEnd(content));
-            if (monitorCursor) {
-                reportCursorAnchor();
+            if (extractRequest != null) {
+                manager(view).updateExtractedText(
+                        view, extractRequest.token, currentExtractedText(extractRequest));
             }
+            reportCursorAnchor();
         }
 
         /** Forget what the app shows as preedit, if anything. */
@@ -481,16 +514,12 @@ final class PhoneKeyboard {
             preedit = nextPreedit;
             preeditBegin = begin;
             preeditEnd = stop;
-            if (monitorCursor) {
-                reportCursorAnchor();
-            }
+            reportCursorAnchor();
         }
 
         /** The desktop text cursor moved. */
         void cursorChanged() {
-            if (monitorCursor) {
-                reportCursorAnchor();
-            }
+            reportCursorAnchor();
         }
 
         /** Tell the input method where its candidate window should go. */
