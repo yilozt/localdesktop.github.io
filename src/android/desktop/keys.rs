@@ -1,4 +1,8 @@
-use std::{fs::File, io::Write, path::Path};
+use std::{
+    fs::File,
+    io::{Seek, SeekFrom, Write},
+    path::Path,
+};
 
 use android_activity::input::Keycode;
 use egui::{Key, Modifiers};
@@ -334,6 +338,7 @@ fn keymap_file(text: &str) -> std::io::Result<(File, u32)> {
     let text = format!("{text}\0");
     let mut file = File::from(memfd_create("keymap", MemfdFlags::CLOEXEC)?);
     file.write_all(text.as_bytes())?;
+    file.seek(SeekFrom::Start(0))?;
     Ok((file, text.len() as u32))
 }
 
